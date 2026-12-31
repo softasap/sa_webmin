@@ -1,83 +1,134 @@
 ---
+# Webmin install + miniserv configuration.
+# Install path per family: official Webmin stable repository — the tasks
+# equivalent of upstream's webmin-setup-repo.sh (https://webmin.com/download/):
+#   deb family  : developers-key.asc -> /usr/share/keyrings (signed-by),
+#                 https://download.webmin.com/download/newkey/repository stable contrib
+#   rpm family  : key in /etc/pki/rpm-gpg + /etc/yum.repos.d/webmin-stable.repo
+#                 (https://download.webmin.com/download/newkey/yum, gpgcheck=1)
+# Alpine/musl is explicitly unsupported (fail fast below): no webmin package
+# exists in Alpine repos and the tarball path is not viable on musl — README.
+- name: Webmin | Verify supported platform family
+  ansible.builtin.fail:
+    msg: >-
+      sa_webmin supports the apt (Debian/Ubuntu) and dnf/yum (EL) families only;
+      {{ ansible_os_family }}/{{ ansible_pkg_mgr }} is not supported
+      (Alpine/musl dropped: no webmin package in Alpine repositories and the
+      tarball path is not viable on musl — see README 'Supported platforms').
+  when: ansible_os_family not in ['Debian', 'RedHat']
+  tags:
+    - webmin
 
-  - block:
-     # https://groups.google.com/forum/#!topic/beagleboard/jXb9KhoMOsk
-      - name: Webmin | dirty test env hacks
-        shell: "{{ item }}"
-        with_items:
-          - "rm /etc/apt/apt.conf.d/docker-gzip-indexes"
-          - "apt-get purge apt-show-versions"
-          - "rm /var/lib/apt/lists/*lz4"
-          - "apt-get -o Acquire::GzipIndexes=false update"
-        ignore_errors: true
-        become: yes
-        tags:
-          - webmin
-          - skip_ansible_lint
+- name: Webmin | Install from official stable repository (apt family)
+  when: ansible_os_family == 'Debian'
+  tags:
+    - webmin
+  block:
+    - name: Webmin | Ensure gnupg is present (repository key dearmoring)
+      ansible.builtin.apt:
+        name: gnupg
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+      become: true
+      retries: 5
+      delay: 30
+      register: webmin_apt_gnupg
+      until: webmin_apt_gnupg is not failed
 
-      - name: Webmin | install dependencies
-        apt:
-          name:
-            - python-apt
-            - apt-show-versions
-          state: present
-        become: yes
-        tags:
-          - webmin
+    - name: Webmin | Fetch Webmin Developers repository signing key
+      ansible.builtin.get_url:
+        url: https://download.webmin.com/developers-key.asc
+        dest: /usr/share/keyrings/webmin-developers.asc
+        mode: "0644"
+      become: true
 
-    when: docker_test is defined
+    - name: Webmin | Dearmor the repository signing key
+      ansible.builtin.command:
+        cmd: gpg --dearmor --yes -o /usr/share/keyrings/webmin-developers.gpg /usr/share/keyrings/webmin-developers.asc
+        creates: /usr/share/keyrings/webmin-developers.gpg
+      become: true
 
-  - name: Webmin | add key http://www.webmin.com/jcameron-key.asc"
-    apt_key:
-      url: http://www.webmin.com/jcameron-key.asc
-      state: present
-    become: yes
-    tags:
-      - webmin
+    - name: Webmin | Add Webmin stable repository (apt)
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/usr/share/keyrings/webmin-developers.gpg] https://download.webmin.com/download/newkey/repository stable contrib"
+        filename: webmin-stable
+        state: present
+      become: true
 
-  - name: Webmin | add apt repository
-    apt_repository:
-      repo: "deb http://download.webmin.com/download/repository sarge contrib"
-      state: present
-      update_cache: yes
-    become: yes
-    tags:
-      - webmin
+    - name: Webmin | Install Webmin package (apt)
+      ansible.builtin.apt:
+        name: webmin
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+      become: true
+      retries: 5
+      delay: 30
+      register: webmin_apt_install
+      until: webmin_apt_install is not failed
 
-  - name: Webmin | install package
-    apt:
-      name: webmin
-      state: present
-      update_cache: yes
-    become: yes
-    tags:
-      - webmin
+- name: Webmin | Install from official stable repository (dnf/yum family)
+  when: ansible_os_family == 'RedHat'
+  tags:
+    - webmin
+  block:
+    - name: Webmin | Fetch Webmin Developers repository signing key (rpm)
+      ansible.builtin.get_url:
+        url: https://download.webmin.com/developers-key.asc
+        dest: /etc/pki/rpm-gpg/RPM-GPG-KEY-webmin-developers
+        mode: "0644"
+      become: true
 
-  - name: Webmin | Patch basic settings /etc/webmin/miniserv.conf
-    lineinfile:
-       dest: /etc/webmin/miniserv.conf
-       regexp: "{{ item.regexp }}"
-       line: "{{ item.line }}"
-       insertafter: "{{ item.insertafter | default('EOF') }}"
-    with_items: "{{ webmin_miniserv_properties | default([]) }}"
-    become: yes
-    tags:
-      - webmin
+    - name: Webmin | Add Webmin stable repository (dnf/yum)
+      ansible.builtin.yum_repository:
+        name: webmin-stable
+        description: Webmin Stable
+        baseurl: https://download.webmin.com/download/newkey/yum
+        enabled: true
+        gpgcheck: true
+        gpgkey: file:///etc/pki/rpm-gpg/RPM-GPG-KEY-webmin-developers
+      become: true
 
-  - name: Webmin | Patch extra settings /etc/webmin/miniserv.conf
-    lineinfile:
-       dest: /etc/webmin/miniserv.conf
-       regexp: "{{ item.regexp }}"
-       line: "{{ item.line }}"
-       insertafter: "{{ item.insertafter | default('EOF') }}"
-    with_items: "{{ webmin_miniserv_properties_extra | default([]) }}"
-    become: yes
-    tags:
-      - webmin
+    - name: Webmin | Install Webmin package (dnf/yum)
+      ansible.builtin.package:
+        name: webmin
+        state: present
+      become: true
 
-  - name: Webmin | Restart service
-    service: name=webmin state=restarted
-    when: docker_test is not defined
-    become: yes
-    tags:
-      - webmin
+# The miniserv.conf wiring is the role's user-facing interface: every entry
+# is a lineinfile {regexp, line} applied to /etc/webmin/miniserv.conf.
+# Defaults set listen/port 10000 and ssl=0 (see defaults/main.yml; production
+# deployments are advised to enable SSL).
+- name: Webmin | Patch basic settings /etc/webmin/miniserv.conf
+  ansible.builtin.lineinfile:
+    dest: /etc/webmin/miniserv.conf
+    regexp: "{{ item.regexp }}"
+    line: "{{ item.line }}"
+    insertafter: "{{ item.insertafter | default('EOF') }}"
+  with_items: "{{ webmin_miniserv_properties | default([]) }}"
+  become: true
+  notify: Restart webmin
+  tags:
+    - webmin
+
+- name: Webmin | Patch extra settings /etc/webmin/miniserv.conf
+  ansible.builtin.lineinfile:
+    dest: /etc/webmin/miniserv.conf
+    regexp: "{{ item.regexp }}"
+    line: "{{ item.line }}"
+    insertafter: "{{ item.insertafter | default('EOF') }}"
+  with_items: "{{ webmin_miniserv_properties_extra | default([]) }}"
+  become: true
+  notify: Restart webmin
+  tags:
+    - webmin
+
+- name: Webmin | Ensure webmin service is running and enabled
+  ansible.builtin.service:
+    name: webmin
+    state: started
+    enabled: true
+  become: true
+  tags:
+    - webmin

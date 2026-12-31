@@ -1,6 +1,9 @@
 ---
-# handlers file for sa-webmin
-
-  - name: restart webmin
-    service: name=webmin state=restarted
-    become: yes
+# handlers file for sa_webmin
+# Config patches (miniserv.conf) notify this handler, so the service only
+# restarts when something actually changed — keeps idempotence green.
+- name: Restart webmin
+  ansible.builtin.service:
+    name: webmin
+    state: restarted
+  become: true

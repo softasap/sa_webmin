@@ -1,23 +1,26 @@
 ---
-# defaults file for sa-webmin
+# defaults file for sa_webmin
 
 webmin_listen: 10000
 webmin_port: 10000
 
+# Legacy-honest default: miniserv serves plain HTTP (ssl=0). Production
+# deployments should enable SSL (set webmin_use_ssl: 1).
 webmin_use_ssl: 0
 
 webmin_miniserv_properties:
-   - {
-      regexp: "^listen=.*$",
-      line: "listen={{ webmin_listen }}" 
-     }
-   - {
-       regexp: "^port=.*$",
-       line: "port={{ webmin_port }}" }
-   - {
-       regexp: "^ssl=.*$",
-       line: "ssl={{ webmin_use_ssl }}"
-     }
+  - {
+    regexp: "^listen=.*$",
+    line: "listen={{ webmin_listen }}"
+  }
+  - {
+    regexp: "^port=.*$",
+    line: "port={{ webmin_port }}"
+  }
+  - {
+    regexp: "^ssl=.*$",
+    line: "ssl={{ webmin_use_ssl }}"
+  }
 
 webmin_miniserv_properties_extra: []
-#   - { regexp: "^listen=.*$", line:"listen={{ webmin_listen }}" }
+#   - { regexp: "^listen=.*$", line: "listen={{ webmin_listen }}" }
