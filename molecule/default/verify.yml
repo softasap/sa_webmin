@@ -1,0 +1,108 @@
+---
+# Verify sa_webmin: presence, version, systemd state and the GOLD round-trip —
+# miniserv serves the Webmin login page over HTTP on the configured port and
+# survives a service restart (marker re-observed). A full authenticated
+# Webmin session is beyond lab scope; login-page marker + version + restart
+# round-trip is the GOLD.
+- name: Verify sa_webmin installation
+  hosts: all
+  gather_facts: true
+  become: true
+  vars:
+    # verify is a separate play — role defaults are NOT loaded here
+    # (see sa-redis verify-var-precedence lesson), hence the literal port.
+    verify_webmin_port: 10000
+    # webmin prefix is FHS-plain on deb, /usr/libexec on EL
+    webmin_prefix: "{{ '/usr/libexec/webmin' if ansible_os_family == 'RedHat' else '/usr/share/webmin' }}"
+  tasks:
+    - name: Verify | Display role under test
+      ansible.builtin.debug:
+        var: role_under_test
+
+    - name: Verify | Collect installed package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify | Assert webmin package present
+      ansible.builtin.assert:
+        that:
+          - "'webmin' in ansible_facts.packages"
+        fail_msg: "webmin package is not installed"
+        success_msg: "webmin package {{ ansible_facts.packages['webmin'][0].version }} is installed"
+
+    - name: Verify | Read upstream version file
+      ansible.builtin.slurp:
+        src: "{{ webmin_prefix }}/version"
+      register: webmin_version_file
+
+    - name: Verify | Assert version file is the current 2.x line and matches package
+      ansible.builtin.assert:
+        that:
+          - webmin_version_file.content | b64decode | trim is match('^2\\.')
+          - (webmin_version_file.content | b64decode | trim) == (ansible_facts.packages['webmin'][0].version | regex_replace('^[0-9]+:', ''))
+        fail_msg: >-
+          version file '{{ webmin_version_file.content | b64decode | trim }}'
+          does not match the current 2.x line / installed package
+          {{ ansible_facts.packages['webmin'][0].version | regex_replace('^[0-9]+:', '') }}
+        success_msg: "Webmin {{ webmin_version_file.content | b64decode | trim }} (current 2.x line, version file == package)"
+
+    - name: Verify | Collect service facts
+      ansible.builtin.service_facts:
+
+    - name: Verify | Assert webmin service is running and enabled
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['webmin.service'].state == 'running'
+          - ansible_facts.services['webmin.service'].status == 'enabled'
+        fail_msg: "webmin service is not running/enabled"
+        success_msg: "webmin service is running and enabled"
+
+    # --- GOLD: miniserv actually serves the Webmin login page over HTTP ---
+    - name: Verify | GOLD GET Webmin login page over HTTP (ssl=0 role default)
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ verify_webmin_port }}/"
+        status_code: 200
+        return_content: true
+      register: webmin_http_1
+
+    - name: Verify | Assert Webmin login-page marker observed
+      ansible.builtin.assert:
+        that:
+          - webmin_http_1.status == 200
+          - webmin_http_1.content is search('(?i)login to webmin')
+          - webmin_http_1.content is search('name="pass"')
+        fail_msg: "HTTP GET on port {{ verify_webmin_port }} did not return the Webmin login page"
+        success_msg: "Webmin login page served on port {{ verify_webmin_port }} over HTTP"
+
+    # --- restart survival: marker must be re-observed after a service restart ---
+    - name: Verify | Restart webmin service
+      ansible.builtin.service:
+        name: webmin
+        state: restarted
+
+    - name: Verify | Wait for miniserv to listen again after restart
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ verify_webmin_port }}"
+        timeout: 120
+        delay: 2
+
+    - name: Verify | GOLD GET Webmin login page again after restart
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ verify_webmin_port }}/"
+        status_code: 200
+        return_content: true
+      register: webmin_http_2
+
+    - name: Verify | Assert marker re-observed after restart (survival)
+      ansible.builtin.assert:
+        that:
+          - webmin_http_2.status == 200
+          - webmin_http_2.content is search('(?i)login to webmin')
+          - webmin_http_2.content is search('name="pass"')
+        fail_msg: "Webmin login page NOT re-observed after service restart"
+        success_msg: "Webmin survived service restart — login page re-observed on port {{ verify_webmin_port }}"
+
+    - name: Verify | Report installed Webmin version
+      ansible.builtin.debug:
+        msg: "Webmin {{ webmin_version_file.content | b64decode | trim }} on {{ ansible_distribution }} {{ ansible_distribution_version }} ({{ ansible_os_family }})"
