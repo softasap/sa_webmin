@@ -1,3 +1,4 @@
 ---
-# tasks file for sa-webmin
-  - include_tasks: tasks_webmin.yml
+# tasks file for sa_webmin
+- name: Webmin | Apply webmin install and configure tasks
+  ansible.builtin.include_tasks: tasks_webmin.yml

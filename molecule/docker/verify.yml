@@ -1,0 +1,56 @@
+---
+# Verify sa_webmin (docker scenario): package + version + GOLD login-page
+# marker. NO systemd-dependent assertions (service/restart checks live in the
+# default scenario); containers may lack systemd as PID 1. Miniserv runs as a
+# plain process after the deb postinst, so the HTTP marker still executes the
+# panel here.
+- name: Verify sa_webmin installation (docker)
+  hosts: all
+  gather_facts: true
+  become: true
+  vars:
+    verify_webmin_port: 10000
+  tasks:
+    - name: Verify | Collect installed package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify | Assert webmin package present
+      ansible.builtin.assert:
+        that:
+          - "'webmin' in ansible_facts.packages"
+        fail_msg: "webmin package is not installed"
+        success_msg: "webmin package {{ ansible_facts.packages['webmin'][0].version }} is installed"
+
+    - name: Verify | Read upstream version file /usr/share/webmin/version
+      ansible.builtin.slurp:
+        src: /usr/share/webmin/version
+      register: webmin_version_file
+
+    - name: Verify | Assert version file is the current 2.x line and matches package
+      ansible.builtin.assert:
+        that:
+          - webmin_version_file.content | b64decode | trim is match('^2\\.')
+          - (webmin_version_file.content | b64decode | trim) == (ansible_facts.packages['webmin'][0].version | regex_replace('^[0-9]+:', ''))
+        fail_msg: >-
+          version file '{{ webmin_version_file.content | b64decode | trim }}'
+          does not match the current 2.x line / installed package
+          {{ ansible_facts.packages['webmin'][0].version | regex_replace('^[0-9]+:', '') }}
+        success_msg: "Webmin {{ webmin_version_file.content | b64decode | trim }} (current 2.x line, version file == package)"
+
+    # --- GOLD: miniserv actually serves the Webmin login page over HTTP ---
+    - name: Verify | GOLD GET Webmin login page over HTTP (ssl=0 role default)
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ verify_webmin_port }}/"
+        status_code: 200
+        return_content: true
+      register: webmin_http_1
+
+    - name: Verify | Assert Webmin login-page marker observed
+      ansible.builtin.assert:
+        that:
+          - webmin_http_1.status == 200
+          - webmin_http_1.content is search('(?i)login to webmin')
+          - webmin_http_1.content is search('name="pass"')
+        fail_msg: "HTTP GET on port {{ verify_webmin_port }} did not return the Webmin login page"
+        success_msg: "Webmin login page served on port {{ verify_webmin_port }} over HTTP (docker)"

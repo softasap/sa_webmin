@@ -1,0 +1,3 @@
+---
+# Scenario-specific overrides for the role under test (kept empty by default;
+# role defaults — webmin_listen/webmin_port/webmin_use_ssl — apply as-is).
